@@ -1,3 +1,6 @@
+from core.paths import canonical_path_key
+
+
 class UnionFind:
     def __init__(self):
         self.parent = {}
@@ -36,36 +39,53 @@ class UnionFind:
         return list(groups.values())
 
 def group_exact_duplicates(image_records: list[dict]) -> list[list[dict]]:
-    """Groups images by exact SHA-256 hash."""
+    """Groups images by exact SHA-256 hash, deduplicating identical file paths."""
     hash_map = {}
+    seen_paths = set()
     for record in image_records:
+        fp = record.get('filepath', '')
+        key = canonical_path_key(fp)
+        if not key or key in seen_paths:
+            continue
+        seen_paths.add(key)
+
         h = record.get('sha256')
         if not h:
             continue
         if h not in hash_map:
             hash_map[h] = []
         hash_map[h].append(record)
-        
+
     return [group for group in hash_map.values() if len(group) > 1]
+
 
 def group_similar_images(image_records: list[dict], similarity_matrix: list[tuple[str, str, float]], threshold: float) -> list[list[dict]]:
     """Groups images using Union-Find based on similarity threshold."""
     uf = UnionFind()
-    record_map = {r['filepath']: r for r in image_records}
-    
-    # Initialize all items in UF
+    record_map = {}
+    key_to_filepath = {}
+
     for r in image_records:
-        uf.add(r['filepath'])
-        
+        fp = r.get('filepath', '')
+        key = canonical_path_key(fp)
+        if not key or key in record_map:
+            continue
+        record_map[key] = r
+        key_to_filepath[key] = fp
+        uf.add(key)
+
     for p1, p2, sim in similarity_matrix:
         if sim >= threshold:
-            uf.union(p1, p2)
-            
+            k1 = canonical_path_key(p1)
+            k2 = canonical_path_key(p2)
+            if k1 in record_map and k2 in record_map and k1 != k2:
+                uf.union(k1, k2)
+
     groups = uf.get_groups()
-    
+
     result = []
-    for group_paths in groups:
-        if len(group_paths) > 1:
-            result.append([record_map[p] for p in group_paths])
-            
+    for group_keys in groups:
+        if len(group_keys) > 1:
+            result.append([record_map[k] for k in group_keys])
+
     return result

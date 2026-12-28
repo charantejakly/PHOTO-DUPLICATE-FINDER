@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from core.paths import canonical_path_key, normalize_path
 import os
 
 
@@ -13,7 +14,7 @@ class HomeView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.directories = set()
+        self.directories = {}  # canonical_path_key -> normalized display path
         self.setAcceptDrops(True)
         self._setup_ui()
 
@@ -174,32 +175,35 @@ class HomeView(QWidget):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent):
+        added = []
         for url in event.mimeData().urls():
             path = url.toLocalFile()
             if os.path.isdir(path):
-                self.directories.add(path)
-        self._refresh_list()
+                added.append(path)
+        self.add_directories(added)
 
     def add_directories(self, folder_list: list):
         for folder in folder_list:
             if os.path.isdir(folder):
-                self.directories.add(folder)
+                norm = normalize_path(folder)
+                key = canonical_path_key(norm)
+                if key and key not in self.directories:
+                    self.directories[key] = norm
         self._refresh_list()
 
     def _add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder to Scan")
         if folder:
-            self.directories.add(folder)
-            self._refresh_list()
+            self.add_directories([folder])
 
     def _remove_selected_folder(self):
         for item in self.list_folders.selectedItems():
-            self.directories.discard(item.text())
+            self.directories.pop(canonical_path_key(item.text()), None)
         self._refresh_list()
 
     def _refresh_list(self):
         self.list_folders.clear()
-        for d in sorted(self.directories):
+        for d in sorted(self.directories.values(), key=canonical_path_key):
             self.list_folders.addItem(d)
 
     # ── Scan control ──────────────────────────────────────────────────────
@@ -215,7 +219,7 @@ class HomeView(QWidget):
         self.progress_bar.setMaximum(0)  # Indeterminate while discovering
         self.lbl_progress.setText("Discovering images...")
 
-        self.start_scan.emit(list(self.directories))
+        self.start_scan.emit(list(self.directories.values()))
 
     def update_progress(self, current: int, total: int, text: str):
         # Show only filename, not full path

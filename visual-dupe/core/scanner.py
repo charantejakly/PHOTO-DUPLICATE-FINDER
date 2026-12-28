@@ -1,5 +1,6 @@
 import os
 import logging
+from core.paths import canonical_path_key, get_file_identity, normalize_path
 from core.image_loader import load_image_safe, extract_metadata, get_file_stats
 from core.hash_engine import get_file_hash, get_perceptual_hashes
 from core.similarity import calculate_combined_similarity
@@ -20,23 +21,58 @@ class Scanner:
         """Scans directories for images and calculates hashes."""
         self.cancel_flag = False
 
-        # 1. Collect file paths
+        # 1. Collect unique file paths (deduplicated by canonical path and file identity)
         image_paths = []
+        seen_keys = set()
+        seen_identities = set()
+        seen_dirs = set()
+
+        def _add_if_new(candidate: str):
+            ext = os.path.splitext(candidate)[1].lower()
+            if ext not in SUPPORTED_EXTENSIONS:
+                return
+            norm = normalize_path(candidate)
+            key = canonical_path_key(norm)
+            if not key or key in seen_keys:
+                return
+            ident = get_file_identity(norm)
+            if ident is not None and ident in seen_identities:
+                logger.info(f"Skipping linked duplicate file identity: {norm}")
+                return
+            seen_keys.add(key)
+            if ident is not None:
+                seen_identities.add(ident)
+            image_paths.append(norm)
+
         for d in directories:
             if not os.path.isdir(d):
+                logger.warning(f"Skipping invalid directory: {d}")
                 continue
+            dir_norm = normalize_path(d)
+            dir_key = canonical_path_key(dir_norm)
             if recursive:
-                for root, _, files in os.walk(d):
-                    for f in files:
-                        ext = os.path.splitext(f)[1].lower()
-                        if ext in SUPPORTED_EXTENSIONS:
-                            image_paths.append(os.path.join(root, f))
+                if dir_key in seen_dirs:
+                    continue
+                seen_dirs.add(dir_key)
+                def _on_walk_error(err):
+                    logger.warning(f"Skipping unreadable directory {err.filename}: {err}")
+                for root, _, files in os.walk(dir_norm, followlinks=False, onerror=_on_walk_error):
+                    root_key = canonical_path_key(root)
+                    if root_key in seen_dirs and root_key != dir_key:
+                        continue
+                    seen_dirs.add(root_key)
+                    for f in sorted(files):
+                        _add_if_new(os.path.join(root, f))
             else:
-                for f in os.listdir(d):
-                    ext = os.path.splitext(f)[1].lower()
-                    path = os.path.join(d, f)
-                    if os.path.isfile(path) and ext in SUPPORTED_EXTENSIONS:
-                        image_paths.append(path)
+                try:
+                    entries = sorted(os.listdir(dir_norm))
+                except OSError as e:
+                    logger.warning(f"Skipping unreadable directory {dir_norm}: {e}")
+                    continue
+                for f in entries:
+                    path = os.path.join(dir_norm, f)
+                    if os.path.isfile(path):
+                        _add_if_new(path)
 
         total = len(image_paths)
         if total == 0:
