@@ -1,4 +1,5 @@
 from core.paths import canonical_path_key
+from core.similarity import calculate_combined_similarity
 
 
 class UnionFind:
@@ -89,3 +90,42 @@ def group_similar_images(image_records: list[dict], similarity_matrix: list[tupl
             result.append([record_map[k] for k in group_keys])
 
     return result
+
+
+def classify_group_matches(
+    group_records: list[dict],
+    best_record: dict,
+    threshold: float,
+    is_exact_group: bool = False,
+) -> dict[str, dict]:
+    """
+    Classifies each member of a group by direct similarity against best_record.
+    Returns mapping: canonical_path_key -> {
+        "similarity": float,   # 0..100 compared directly with best_record
+        "is_direct": bool,     # True if exact group, is best_record, or sim >= threshold
+        "is_indirect": bool,   # True if included only via chain matching
+    }
+    """
+    info = {}
+    best_key = canonical_path_key(best_record.get('filepath', '')) if best_record else ""
+
+    for rec in group_records:
+        key = canonical_path_key(rec.get('filepath', ''))
+        if is_exact_group or rec is best_record or key == best_key:
+            info[key] = {"similarity": 100.0, "is_direct": True, "is_indirect": False}
+            continue
+
+        sim = calculate_combined_similarity(
+            best_record.get('phash', ''), rec.get('phash', ''),
+            best_record.get('dhash', ''), rec.get('dhash', ''),
+            best_record.get('ahash', ''), rec.get('ahash', ''),
+        )
+        is_direct = sim >= threshold
+        info[key] = {
+            "similarity": sim,
+            "is_direct": is_direct,
+            "is_indirect": not is_direct,
+        }
+
+    return info
+
