@@ -8,15 +8,20 @@ import shutil
 import tempfile
 import time
 
-sys.path.insert(0, 'c:/PHOTO DUPLICATOR FINDER/visual-dupe')
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QTimer, Qt
 from ui.main_window import MainWindow
 from ui.results_view import ResultsView
 from ui.widgets.group_widget import GroupWidget
 from ui.widgets.image_card import ImageCard
 from tests.test_e2e_headless import create_test_dataset
+from core.paths import canonical_path_key
+from core.ranking import rank_group
 
 def test_gui_workflow():
     print("=== STARTING PYSIDE6 GUI E2E TEST ===")
@@ -29,15 +34,16 @@ def test_gui_workflow():
     test_dir, created_files = create_test_dataset(test_dir)
     print(f"Created {len(created_files)} test files in {test_dir}")
     
-    # 2. Instantiate QApplication and MainWindow
+    # 2. Instantiate QApplication and MainWindow with ISOLATED temp cache.db
     app = QApplication.instance() or QApplication(sys.argv)
-    win = MainWindow()
+    temp_db = os.path.join(test_dir, "gui_test_cache.db")
+    win = MainWindow(db_path=temp_db)
     win.show()
     
     # 3. Simulate adding folder to HomeView
     home = win._home
     home.add_directories([test_dir])
-    assert test_dir in home.directories, f"Failed to add folder {test_dir}"
+    assert canonical_path_key(test_dir) in home.directories, f"Failed to add folder {test_dir}"
     print("PASS: Folder added to HomeView successfully")
     
     # 4. Trigger scan
@@ -89,15 +95,24 @@ def test_gui_workflow():
     first_card.set_checked(True)
     app.processEvents()
     
-    assert first_card.filepath in results.selected_files, "Card selection did not propagate to ResultsView"
+    assert canonical_path_key(first_card.filepath) in results.selected_files, "Card selection did not propagate to ResultsView"
     assert results.btn_delete.isEnabled(), "Delete button should be enabled when file is selected"
     print("PASS: Selection state updated correctly in footer bar")
     
     first_card.set_checked(False)
     app.processEvents()
-    assert first_card.filepath not in results.selected_files, "Deselection failed"
+    assert canonical_path_key(first_card.filepath) not in results.selected_files, "Deselection failed"
     assert not results.btn_delete.isEnabled(), "Delete button should be disabled when nothing is selected"
     print("PASS: Deselection state updated correctly")
+
+    # Verify zero secondary exact-group overlap in UI
+    exact_secondaries = set()
+    for g in results.exact_groups:
+        _, others = rank_group(g)
+        exact_secondaries.update(canonical_path_key(o['filepath']) for o in others)
+    vis_keys = {canonical_path_key(r['filepath']) for g in results.visual_groups for r in g}
+    assert exact_secondaries.isdisjoint(vis_keys), "Exact secondaries leaked into visual_groups!"
+    print("PASS: Zero exact-secondary overlap in ResultsView")
     
     # 9. Test "New Scan" button navigation back to HomeView
     results.go_home.emit()

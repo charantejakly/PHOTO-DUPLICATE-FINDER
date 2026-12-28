@@ -7,10 +7,11 @@ import os
 import shutil
 import tempfile
 
-# Must set before any local imports
-sys.path.insert(0, 'c:/PHOTO DUPLICATOR FINDER/visual-dupe')
-# Force UTF-8 output on Windows
-sys.stdout.reconfigure(encoding='utf-8')
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from PIL import Image, ImageDraw
 import numpy as np
@@ -28,8 +29,6 @@ def make_realistic_photo(width, height, seed):
     img = Image.fromarray(arr, 'RGB')
     from PIL import ImageFilter
     img = img.filter(ImageFilter.GaussianBlur(radius=2))
-    arr = np.array(img)
-    
     draw = ImageDraw.Draw(img)
     # Draw several distinct shapes in specific quadrants
     np.random.seed(seed)
@@ -271,6 +270,31 @@ def run_headless_scan(test_dir):
             print(msg)
             errors.append(msg)
 
+    # CHECK 5: Zero secondary overlap between exact_groups and visual_groups
+    from core.paths import canonical_path_key
+    from core.ranking import rank_group
+    exact_secondaries = set()
+    for g in exact_groups:
+        _, others = rank_group(g)
+        exact_secondaries.update(canonical_path_key(o['filepath']) for o in others)
+    vis_keys = {canonical_path_key(r['filepath']) for g in visual_groups for r in g}
+    overlap = exact_secondaries & vis_keys
+    if not overlap:
+        print("PASS: Zero exact-group secondaries overlap with visual_groups")
+    else:
+        msg = f"FAIL: Exact secondaries appeared in visual_groups: {overlap}"
+        print(msg)
+        errors.append(msg)
+
+    # CHECK 6: Verify burst, compressed, PNG, WEBP, and cluster B are all grouped
+    all_visual_sets = [set(os.path.basename(r['filepath']) for r in g) for g in visual_groups]
+    if any('photo_B_original.jpg' in s and 'photo_B_copy_resized.jpg' in s for s in all_visual_sets):
+        print("PASS: Second cluster (photo B) grouped properly")
+    else:
+        msg = f"FAIL: photo B pair not grouped. Visual groups: {all_visual_sets}"
+        print(msg)
+        errors.append(msg)
+
     print(f"\n--- Scan complete ---")
     print(f"Errors: {len(errors)}, Warnings: {len(warnings)}")
     return records, exact_groups, visual_groups, errors, warnings
@@ -312,15 +336,21 @@ def verify_cache(test_dir, records_before):
 
 
 if __name__ == '__main__':
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
     test_dir = os.path.join(tempfile.gettempdir(), 'visual_dupe_test')
 
     # Clean up previous test run
     if os.path.exists(test_dir):
         shutil.rmtree(test_dir)
 
-    test_dir, created = create_test_dataset(test_dir)
-    records, exact_groups, visual_groups, errors, warnings = run_headless_scan(test_dir)
-    cached_records = verify_cache(test_dir, records)
+    try:
+        test_dir, created = create_test_dataset(test_dir)
+        records, exact_groups, visual_groups, errors, warnings = run_headless_scan(test_dir)
+        cached_records = verify_cache(test_dir, records)
+    finally:
+        if os.path.exists(test_dir):
+            shutil.rmtree(test_dir, ignore_errors=True)
 
     print("\n" + "="*60)
     print("HEADLESS VERIFICATION COMPLETE")

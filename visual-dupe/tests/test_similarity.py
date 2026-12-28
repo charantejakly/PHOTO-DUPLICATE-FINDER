@@ -1,19 +1,27 @@
-import pytest
+from pathlib import Path
 from core.similarity import calculate_similarity, calculate_combined_similarity
 from core.ranking import calculate_quality_score, rank_group
+
 
 def test_calculate_similarity_exact():
     h1 = "ffff0000ffff0000"
     h2 = "ffff0000ffff0000"
-    sim = calculate_similarity(h1, h2)
-    assert sim == 100.0
+    assert calculate_similarity(h1, h2) == 100.0
+
 
 def test_calculate_similarity_different():
-    # Max distance is 64. Each hex character diff can be up to 4 bits difference
     h1 = "0000000000000000"
     h2 = "ffffffffffffffff"
-    sim = calculate_similarity(h1, h2)
-    assert sim == 0.0
+    assert calculate_similarity(h1, h2) == 0.0
+
+
+def test_calculate_similarity_invalid_and_combined():
+    assert calculate_similarity("", "ffff0000ffff0000") == 0.0
+    assert calculate_similarity("not_hex", "ffff0000ffff0000") == 0.0
+    h0 = "0000000000000000"
+    h1 = "00000000000000ff"  # 8/64 diff -> 87.5%
+    assert calculate_combined_similarity(h0, h1, h0, h1, h0, h1) == 87.5
+    assert calculate_combined_similarity(h0, h1, h0, h0) == (87.5 * 0.60) + (100.0 * 0.40)
 
 def test_calculate_quality_score():
     record1 = {

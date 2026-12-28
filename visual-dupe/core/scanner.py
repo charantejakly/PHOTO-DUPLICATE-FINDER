@@ -11,7 +11,7 @@ from database.database import CacheDB
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tiff', '.tif', '.heic'}
+SUPPORTED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tiff', '.tif', '.heic', '.heif'}
 
 
 class Scanner:
