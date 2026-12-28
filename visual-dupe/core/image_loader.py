@@ -56,14 +56,17 @@ def extract_metadata(filepath: str) -> dict:
         return {"width": 0, "height": 0, "format": "UNKNOWN"}
 
 def get_file_stats(filepath: str) -> dict:
-    """Gets basic file statistics."""
+    """Gets basic file statistics, including an error flag and cloud-only indicator."""
     try:
-        stat = os.stat(filepath)
+        st = os.stat(filepath)
+        from core.paths import is_cloud_only_stat
         return {
-            "size": stat.st_size,
-            "modified": stat.st_mtime
+            "size": st.st_size,
+            "modified": st.st_mtime,
+            "cloud_only": is_cloud_only_stat(st),
+            "error": False,
         }
     except Exception as e:
         logger.error(f"Failed to get file stats for {filepath}: {e}")
-        return {"size": 0, "modified": 0.0}
+        return {"size": 0, "modified": 0.0, "cloud_only": False, "error": True}
 

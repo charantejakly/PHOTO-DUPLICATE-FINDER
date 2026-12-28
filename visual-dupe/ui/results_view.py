@@ -19,6 +19,7 @@ class ResultsView(QWidget):
         visual_groups: list,
         records: list,
         threshold: float = 85.0,
+        db_path: str = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -26,6 +27,7 @@ class ResultsView(QWidget):
         self.visual_groups = visual_groups
         self.records = records
         self.threshold = threshold
+        self.db_path = db_path
         self.exact_copy_counts = {}
         for g in exact_groups:
             rep, others = rank_group(g)
@@ -282,6 +284,12 @@ class ResultsView(QWidget):
 
         recycled_keys = {canonical_path_key(fp) for fp in recycled}
         self.selected_files -= recycled_keys
+
+        # Prune recycled entries from cache.db if a database path is configured
+        if recycled and self.db_path:
+            from database.database import CacheDB
+            with CacheDB(self.db_path) as db:
+                db.remove_paths(recycled)
 
         # Mark recycled cards disabled/removed from active group records
         for key in recycled_keys:

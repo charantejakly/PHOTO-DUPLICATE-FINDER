@@ -81,60 +81,78 @@ class Scanner:
 
         processed_records = []
 
-        # 2. Process each image
-        for i, path in enumerate(image_paths):
-            if self.cancel_flag:
-                break
+        # 2. Process each image (batch SQLite commits; skip caching failures)
+        try:
+            for i, path in enumerate(image_paths):
+                if self.cancel_flag:
+                    break
 
-            stats = get_file_stats(path)
-            size = stats['size']
-            mod_time = stats['modified']
+                stats = get_file_stats(path)
+                if stats.get('error'):
+                    logger.warning(f"Skipping unreadable file (stat failed): {path}")
+                    if progress_callback:
+                        progress_callback(i + 1, total, path)
+                    continue
 
-            # Check cache first
-            cached = self.db.get_cached_info(path, size, mod_time)
+                if stats.get('cloud_only'):
+                    logger.warning(f"Skipping OneDrive online-only file (not downloaded): {path}")
+                    if progress_callback:
+                        progress_callback(i + 1, total, path)
+                    continue
 
-            if cached:
-                record = {
-                    'filepath': path,
-                    'file_size': size,
-                    'modified_time': mod_time,
-                    **cached
-                }
-            else:
-                # Must calculate fresh
-                sha256 = get_file_hash(path)
-                meta = extract_metadata(path)
+                size = stats['size']
+                mod_time = stats['modified']
 
-                # Perceptual hashes require loading the image
-                img = load_image_safe(path)
-                if img:
-                    phash, dhash, ahash = get_perceptual_hashes(img)
+                # Check cache first
+                cached = self.db.get_cached_info(path, size, mod_time)
+
+                if cached:
+                    record = {
+                        'filepath': path,
+                        'file_size': size,
+                        'modified_time': mod_time,
+                        **cached
+                    }
                 else:
-                    phash, dhash, ahash = "", "", ""
+                    # Must calculate fresh
+                    sha256 = get_file_hash(path)
+                    meta = extract_metadata(path)
 
-                record = {
-                    'filepath': path,
-                    'file_size': size,
-                    'modified_time': mod_time,
-                    'sha256': sha256,
-                    'phash': phash,
-                    'dhash': dhash,
-                    'ahash': ahash,
-                    'width': meta['width'],
-                    'height': meta['height'],
-                    'format': meta['format']
-                }
+                    # Perceptual hashes require loading the image
+                    img = load_image_safe(path)
+                    if img:
+                        phash, dhash, ahash = get_perceptual_hashes(img)
+                    else:
+                        phash, dhash, ahash = "", "", ""
 
-                # Cache for next scan
-                self.db.update_cached_info(
-                    path, size, mod_time, sha256, phash, dhash, ahash,
-                    meta['width'], meta['height'], meta['format']
-                )
+                    record = {
+                        'filepath': path,
+                        'file_size': size,
+                        'modified_time': mod_time,
+                        'sha256': sha256,
+                        'phash': phash,
+                        'dhash': dhash,
+                        'ahash': ahash,
+                        'width': meta['width'],
+                        'height': meta['height'],
+                        'format': meta['format']
+                    }
 
-            processed_records.append(record)
+                    # Cache only successful full results (batched commit)
+                    self.db.update_cached_info(
+                        path, size, mod_time, sha256, phash, dhash, ahash,
+                        meta['width'], meta['height'], meta['format'],
+                        commit=False,
+                    )
 
-            if progress_callback:
-                progress_callback(i + 1, total, path)
+                processed_records.append(record)
+
+                if progress_callback:
+                    progress_callback(i + 1, total, path)
+        finally:
+            self.db.flush()
+            if not self.cancel_flag:
+                self.db.prune_missing_under(directories, recursive=recursive)
 
         return processed_records
 
