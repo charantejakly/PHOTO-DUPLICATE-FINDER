@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QCheckBox
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap, QImage
-from workers.thumbnail_worker import ThumbnailWorker
+from PySide6.QtGui import QImage, QPixmap
+from workers.thumbnail_worker import ThumbnailTask, get_thumbnail_pool
 import os
 
 
@@ -25,7 +25,8 @@ class ImageCard(QWidget):
         self.is_indirect = is_indirect
         self.is_direct_match = not is_indirect
         self.exact_copy_count = exact_copy_count
-        self._thumbnail_worker = None
+        self._thumbnail_task = None
+        self._alive = True
 
         self.setup_ui()
         self.load_thumbnail()
@@ -116,24 +117,53 @@ class ImageCard(QWidget):
         h = self.record.get('height', 0)
         size_mb = self.record.get('file_size', 0) / (1024 * 1024)
         fmt = self.record.get('format', 'UNKNOWN')
-        details = f"{w} × {h}  |  {size_mb:.1f} MB\n{fmt}\n{self.filepath}"
+        details = f"{w} × {h}  |  {_format_file_size(self.record.get('file_size', 0))}\n{fmt}\n{self.filepath}"
 
         lbl_details = QLabel(details)
         lbl_details.setStyleSheet("font-size: 9px; color: #AAAAAA;")
         lbl_details.setWordWrap(True)
+        lbl_details.setToolTip(self.filepath)
         main_layout.addWidget(lbl_details)
 
     def load_thumbnail(self):
-        self._thumbnail_worker = ThumbnailWorker(self.filepath, size=(160, 130))
-        self._thumbnail_worker.thumbnail_ready.connect(self._set_thumbnail)
-        self._thumbnail_worker.start()
+        task = ThumbnailTask(self.filepath, size=(160, 130))
+        task.signals.thumbnail_ready.connect(self._set_thumbnail)
+        task.signals.thumbnail_failed.connect(self._set_thumbnail_failed)
+        self._thumbnail_task = task
+        get_thumbnail_pool().start(task)
 
-    def _set_thumbnail(self, filepath: str, pixmap: QPixmap):
-        if filepath == self.filepath and not pixmap.isNull():
+    def cancel_thumbnail(self):
+        self._alive = False
+        if self._thumbnail_task is not None:
+            self._thumbnail_task.cancel()
+            try:
+                self._thumbnail_task.signals.thumbnail_ready.disconnect(self._set_thumbnail)
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                self._thumbnail_task.signals.thumbnail_failed.disconnect(self._set_thumbnail_failed)
+            except (TypeError, RuntimeError):
+                pass
+            self._thumbnail_task = None
+
+    def _set_thumbnail(self, filepath: str, qimg: QImage):
+        if not self._alive or filepath != self.filepath or qimg.isNull():
+            return
+        # Convert QImage -> QPixmap safely on the GUI thread
+        pixmap = QPixmap.fromImage(qimg)
+        if not pixmap.isNull():
             self.lbl_thumb.setText("")
             self.lbl_thumb.setPixmap(
                 pixmap.scaled(160, 130, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             )
+
+    def _set_thumbnail_failed(self, filepath: str):
+        if not self._alive or filepath != self.filepath:
+            return
+        self.lbl_thumb.setText("Preview\nunavailable")
+        self.lbl_thumb.setStyleSheet(
+            "background-color: #1A1A1E; border-radius: 4px; color: #996666; font-size: 10px;"
+        )
 
     def _on_check_toggled(self, checked: bool):
         self.selection_changed.emit(checked, self.filepath)
@@ -143,3 +173,11 @@ class ImageCard(QWidget):
 
     def is_checked(self) -> bool:
         return self.checkbox.isChecked()
+
+
+def _format_file_size(size_bytes: int) -> str:
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.1f} MB"

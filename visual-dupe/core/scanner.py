@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 from core.paths import canonical_path_key, get_file_identity, normalize_path
 from core.image_loader import load_image_safe, extract_metadata, get_file_stats
 from core.hash_engine import get_file_hash, get_perceptual_hashes
@@ -16,11 +17,31 @@ SUPPORTED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tiff', '.tif
 class Scanner:
     def __init__(self, db_path="cache.db"):
         self.db = CacheDB(db_path)
-        self.cancel_flag = False
+        self._cancel_event = threading.Event()
+
+    @property
+    def cancel_flag(self) -> bool:
+        return self._cancel_event.is_set()
+
+    @cancel_flag.setter
+    def cancel_flag(self, value: bool):
+        if value:
+            self._cancel_event.set()
+        else:
+            self._cancel_event.clear()
+
+    def close(self):
+        self.db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
 
     def scan_directories(self, directories: list, recursive: bool = True, progress_callback=None):
         """Scans directories for images and calculates hashes."""
-        self.cancel_flag = False
+        # Do NOT clear an already-set cancel event (avoids racing with cancel())
 
         # 1. Collect unique file paths (deduplicated by canonical path and file identity)
         image_paths = []
@@ -168,7 +189,9 @@ class Scanner:
                            best-ranked copy so secondary exact copies never overlap.
             similarity_matrix: all pairs above threshold
         """
-        self.cancel_flag = False
+        # Do NOT reset cancel event here — cancel() may have been called before Phase 2
+        if self._cancel_event.is_set():
+            return [], [], []
 
         # 1. Exact duplicates by SHA-256
         exact_groups = group_exact_duplicates(records)
@@ -234,4 +257,4 @@ class Scanner:
         return exact_groups, visual_groups, similarity_matrix
 
     def cancel(self):
-        self.cancel_flag = True
+        self._cancel_event.set()

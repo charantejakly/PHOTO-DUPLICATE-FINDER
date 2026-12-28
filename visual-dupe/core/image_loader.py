@@ -8,8 +8,8 @@ logger = logging.getLogger(__name__)
 def load_image_safe(filepath: str, max_size=(800, 800)) -> Image.Image:
     """Loads an image safely, applies EXIF orientation, and resizes for fast processing."""
     try:
-        img = Image.open(filepath)
-        
+        with Image.open(filepath) as raw:
+            img = raw.copy()
         # Apply EXIF orientation
         try:
             orientation = None

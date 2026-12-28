@@ -162,6 +162,12 @@ class HomeView(QWidget):
         self._progress_frame.setVisible(False)
         root.addWidget(self._progress_frame)
 
+        self.lbl_status = QLabel("")
+        self.lbl_status.setStyleSheet("font-size: 12px; color: #FFB74D;")
+        self.lbl_status.setAlignment(Qt.AlignCenter)
+        self.lbl_status.setVisible(False)
+        root.addWidget(self.lbl_status)
+
         # ── Privacy note ─────────────────────────────────────────────────
         root.addStretch()
         lbl_privacy = QLabel("Your images never leave this device. All processing is 100% local.")
@@ -214,6 +220,8 @@ class HomeView(QWidget):
             return
 
         self.btn_scan.setEnabled(False)
+        self.btn_cancel.setEnabled(True)
+        self.lbl_status.setVisible(False)
         self._progress_frame.setVisible(True)
         self.progress_bar.setValue(0)
         self.progress_bar.setMaximum(0)  # Indeterminate while discovering
@@ -222,8 +230,8 @@ class HomeView(QWidget):
         self.start_scan.emit(list(self.directories.values()))
 
     def update_progress(self, current: int, total: int, text: str):
-        # Show only filename, not full path
-        display = os.path.basename(text) if os.path.sep in text else text
+        # Show only filename, not full path (handle both / and \ on Windows)
+        display = os.path.basename(text) if ("/" in text or "\\" in text) else text
         self.lbl_progress.setText(display)
         if total > 0:
             self.progress_bar.setMaximum(total)
@@ -231,8 +239,13 @@ class HomeView(QWidget):
         else:
             self.progress_bar.setMaximum(0)  # Keep indeterminate
 
+    def show_status(self, message: str):
+        self.lbl_status.setText(message)
+        self.lbl_status.setVisible(bool(message))
+
     def reset_ui(self):
         self.btn_scan.setEnabled(True)
+        self.btn_cancel.setEnabled(True)
         self._progress_frame.setVisible(False)
         self.progress_bar.setValue(0)
         self.lbl_progress.setText("Ready")

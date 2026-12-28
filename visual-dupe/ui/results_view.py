@@ -174,6 +174,11 @@ class ResultsView(QWidget):
 
         root.addLayout(footer)
 
+    def cancel_pending_thumbnails(self):
+        for gw in self._group_widgets:
+            for card in gw.cards:
+                card.cancel_thumbnail()
+
     def _register_group_widget(self, gw: GroupWidget):
         self._group_widgets.append(gw)
         for card in gw.cards:
