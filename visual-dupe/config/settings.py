@@ -10,7 +10,14 @@ SETTINGS_FILE = os.path.join(_APP_DIR, "config.json")
 DEFAULT_SETTINGS = {
     "similar_threshold": 85.0,
     "include_subfolders": True,
+    "theme": "dark",
 }
+
+
+def validate_theme(value, default: str = "dark") -> str:
+    if isinstance(value, str) and value.lower() in ("dark", "light"):
+        return value.lower()
+    return default
 
 
 def validate_threshold(value, default: float = 85.0) -> float:
@@ -48,6 +55,8 @@ class Settings:
                     self.settings["include_subfolders"] = loaded["include_subfolders"]
                 else:
                     logger.warning("Invalid include_subfolders setting; using default.")
+            if "theme" in loaded:
+                self.settings["theme"] = validate_theme(loaded["theme"], DEFAULT_SETTINGS["theme"])
         except Exception as e:
             logger.warning(f"Failed to load settings from {self.settings_file}: {e}")
 
@@ -66,6 +75,8 @@ class Settings:
             value = validate_threshold(value, DEFAULT_SETTINGS["similar_threshold"])
         elif key == "include_subfolders":
             value = bool(value)
+        elif key == "theme":
+            value = validate_theme(value, DEFAULT_SETTINGS["theme"])
         self.settings[key] = value
         self.save()
 
