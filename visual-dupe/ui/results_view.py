@@ -1,10 +1,12 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QMessageBox, QFrame, QSizePolicy
+    QScrollArea, QMessageBox, QFrame
 )
 from PySide6.QtCore import Qt, Signal
 from ui.widgets.group_widget import GroupWidget
-import send2trash
+from core.deletion import find_fully_selected_groups, recycle_verified_files
+from core.paths import canonical_path_key
+from core.ranking import rank_group
 import os
 
 
@@ -16,8 +18,17 @@ class ResultsView(QWidget):
         self.exact_groups = exact_groups
         self.visual_groups = visual_groups
         self.records = records
-        self.selected_files = set()
-        # Build a fast lookup: filepath → record
+        self.selected_files = set()  # canonical_path_key strings
+        self._key_to_record = {}
+        self._cards_by_key = {}
+        self._labeled_groups = []
+        self._group_widgets = []
+        self._syncing_selection = False
+
+        for r in records:
+            key = canonical_path_key(r.get('filepath', ''))
+            if key and key not in self._key_to_record:
+                self._key_to_record[key] = r
         self._record_map = {r['filepath']: r for r in records}
 
         self._setup_ui()
@@ -46,24 +57,12 @@ class ResultsView(QWidget):
 
         root.addLayout(header_row)
 
-        # ── Statistics bar ───────────────────────────────────────────────
-        total_images = len(self.records)
-        exact_count = sum(len(g) for g in self.exact_groups)
-        visual_count = sum(len(g) for g in self.visual_groups)
-        total_recoverable = self._calculate_recoverable_space()
-
-        stats_text = (
-            f"Total Scanned: {total_images}  •  "
-            f"Exact Duplicate Groups: {len(self.exact_groups)}  •  "
-            f"Visual Similar Groups: {len(self.visual_groups)}  •  "
-            f"Recoverable: {total_recoverable / (1024*1024):.1f} MB"
-        )
-        lbl_stats = QLabel(stats_text)
-        lbl_stats.setStyleSheet(
+        self._lbl_stats = QLabel(self._format_stats_text())
+        self._lbl_stats.setStyleSheet(
             "font-size: 12px; color: #AAAAAA; background: #1A1A1E; "
             "border-radius: 4px; padding: 6px 10px;"
         )
-        root.addWidget(lbl_stats)
+        root.addWidget(self._lbl_stats)
 
         # ── Scroll area with groups ──────────────────────────────────────
         scroll = QScrollArea()
@@ -88,8 +87,11 @@ class ResultsView(QWidget):
             groups_layout.addWidget(lbl_exact)
 
             for g in self.exact_groups:
+                label = f"Group #{group_idx} • EXACT DUPLICATE"
+                self._labeled_groups.append((label, g))
                 gw = GroupWidget(group_idx, g, "EXACT DUPLICATE", similarity=100.0)
                 gw.selection_changed.connect(self._on_selection_changed)
+                self._register_group_widget(gw)
                 groups_layout.addWidget(gw)
                 group_idx += 1
 
@@ -102,8 +104,11 @@ class ResultsView(QWidget):
             groups_layout.addWidget(lbl_vis)
 
             for g in self.visual_groups:
+                label = f"Group #{group_idx} • VISUAL DUPLICATE"
+                self._labeled_groups.append((label, g))
                 gw = GroupWidget(group_idx, g, "VISUAL DUPLICATE")
                 gw.selection_changed.connect(self._on_selection_changed)
+                self._register_group_widget(gw)
                 groups_layout.addWidget(gw)
                 group_idx += 1
 
@@ -146,22 +151,56 @@ class ResultsView(QWidget):
 
         root.addLayout(footer)
 
+    def _register_group_widget(self, gw: GroupWidget):
+        self._group_widgets.append(gw)
+        for card in gw.cards:
+            key = canonical_path_key(card.filepath)
+            self._cards_by_key.setdefault(key, []).append(card)
+
+    def _format_stats_text(self) -> str:
+        total_images = len(self.records)
+        total_recoverable = self._calculate_recoverable_space()
+        return (
+            f"Total Scanned: {total_images}  •  "
+            f"Exact Duplicate Groups: {len(self.exact_groups)}  •  "
+            f"Visual Similar Groups: {len(self.visual_groups)}  •  "
+            f"Recoverable: {total_recoverable / (1024*1024):.1f} MB"
+        )
+
     def _calculate_recoverable_space(self) -> int:
-        """Calculate total bytes recoverable if best copies are kept."""
-        from core.ranking import rank_group
-        total = 0
+        """Calculate total unique bytes recoverable if recommended copies are kept."""
+        all_group_keys = {}
+        kept_keys = set()
         for g in self.exact_groups + self.visual_groups:
-            group_size = sum(r.get('file_size', 0) for r in g)
             best, _ = rank_group(g)
-            best_size = best.get('file_size', 0) if best else 0
-            total += (group_size - best_size)
-        return total
+            if best:
+                kept_keys.add(canonical_path_key(best.get('filepath', '')))
+            for r in g:
+                key = canonical_path_key(r.get('filepath', ''))
+                if key:
+                    all_group_keys[key] = r.get('file_size', 0)
+        return sum(size for key, size in all_group_keys.items() if key not in kept_keys)
 
     def _on_selection_changed(self, checked: bool, filepath: str):
+        if self._syncing_selection:
+            return
+        key = canonical_path_key(filepath)
+        if not key:
+            return
         if checked:
-            self.selected_files.add(filepath)
+            self.selected_files.add(key)
         else:
-            self.selected_files.discard(filepath)
+            self.selected_files.discard(key)
+
+        # Keep duplicate cards for the same canonical path in sync
+        self._syncing_selection = True
+        try:
+            for card in self._cards_by_key.get(key, []):
+                if card.is_checked() != checked:
+                    card.checkbox.setChecked(checked)
+        finally:
+            self._syncing_selection = False
+
         self._update_footer()
 
     def _update_footer(self):
@@ -171,8 +210,8 @@ class ResultsView(QWidget):
             self.btn_delete.setEnabled(False)
         else:
             total_bytes = sum(
-                self._record_map.get(f, {}).get('file_size', 0)
-                for f in self.selected_files
+                self._key_to_record.get(k, {}).get('file_size', 0)
+                for k in self.selected_files
             )
             self.lbl_selection.setText(
                 f"Selected: {count} file{'s' if count > 1 else ''}  "
@@ -184,16 +223,30 @@ class ResultsView(QWidget):
         if not self.selected_files:
             return
 
-        count = len(self.selected_files)
-        total_bytes = sum(
-            self._record_map.get(f, {}).get('file_size', 0) for f in self.selected_files
-        )
+        # Hard-block deleting every copy in any group
+        blocked = find_fully_selected_groups(self.selected_files, self._labeled_groups)
+        if blocked:
+            names = "\n".join(f"• {name}" for name in blocked[:10])
+            extra = f"\n…and {len(blocked) - 10} more" if len(blocked) > 10 else ""
+            QMessageBox.warning(
+                self,
+                "Cannot Delete All Copies",
+                "At least one photo must be kept in every group.\n\n"
+                f"Uncheck at least one file in:\n{names}{extra}"
+            )
+            return
+
+        records_to_delete = [
+            self._key_to_record[k] for k in sorted(self.selected_files) if k in self._key_to_record
+        ]
+        count = len(records_to_delete)
+        total_bytes = sum(r.get('file_size', 0) for r in records_to_delete)
 
         reply = QMessageBox.question(
             self, "Confirm Deletion",
             f"You are about to move {count} image{'s' if count > 1 else ''} "
             f"({total_bytes / (1024*1024):.1f} MB) to the Recycle Bin.\n\n"
-            "This action is reversible — files can be restored from the Recycle Bin.\n\n"
+            "Files will be re-checked before recycling and are NEVER permanently deleted.\n\n"
             "Continue?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No
@@ -202,19 +255,29 @@ class ResultsView(QWidget):
         if reply != QMessageBox.Yes:
             return
 
-        success, failed, failed_paths = 0, 0, []
-        for filepath in list(self.selected_files):
-            try:
-                send2trash.send2trash(os.path.normpath(filepath))
-                success += 1
-                self.selected_files.discard(filepath)
-            except Exception as e:
-                failed += 1
-                failed_paths.append(f"{os.path.basename(filepath)}: {e}")
+        result = recycle_verified_files(records_to_delete, self._labeled_groups, verify_sha256=True)
+        recycled = result["recycled"]
+        failed = result["failed"]
 
-        msg = f"Moved {success} file{'s' if success != 1 else ''} to Recycle Bin."
+        recycled_keys = {canonical_path_key(fp) for fp in recycled}
+        self.selected_files -= recycled_keys
+
+        # Mark recycled cards disabled/removed from active group records
+        for key in recycled_keys:
+            for card in self._cards_by_key.get(key, []):
+                card.set_checked(False)
+                card.setEnabled(False)
+                card.checkbox.setText(f"[Recycled] {os.path.basename(card.filepath)}")
+        self._labeled_groups = [
+            (label, [r for r in recs if canonical_path_key(r.get('filepath', '')) not in recycled_keys])
+            for label, recs in self._labeled_groups
+        ]
+
+        msg = f"Moved {len(recycled)} file{'s' if len(recycled) != 1 else ''} to Recycle Bin."
         if failed:
-            msg += f"\n\nFailed ({failed}):\n" + "\n".join(failed_paths)
+            lines = [f"{os.path.basename(fp)}: {reason}" for fp, reason in failed]
+            msg += f"\n\nSkipped / Failed ({len(failed)}):\n" + "\n".join(lines)
 
         QMessageBox.information(self, "Done", msg)
+        self._lbl_stats.setText(self._format_stats_text())
         self._update_footer()
