@@ -13,11 +13,24 @@ import os
 class ResultsView(QWidget):
     go_home = Signal()
 
-    def __init__(self, exact_groups: list, visual_groups: list, records: list, parent=None):
+    def __init__(
+        self,
+        exact_groups: list,
+        visual_groups: list,
+        records: list,
+        threshold: float = 85.0,
+        parent=None,
+    ):
         super().__init__(parent)
         self.exact_groups = exact_groups
         self.visual_groups = visual_groups
         self.records = records
+        self.threshold = threshold
+        self.exact_copy_counts = {}
+        for g in exact_groups:
+            rep, others = rank_group(g)
+            if rep and others:
+                self.exact_copy_counts[canonical_path_key(rep.get('filepath', ''))] = len(others)
         self.selected_files = set()  # canonical_path_key strings
         self._key_to_record = {}
         self._cards_by_key = {}
@@ -89,7 +102,9 @@ class ResultsView(QWidget):
             for g in self.exact_groups:
                 label = f"Group #{group_idx} • EXACT DUPLICATE"
                 self._labeled_groups.append((label, g))
-                gw = GroupWidget(group_idx, g, "EXACT DUPLICATE", similarity=100.0)
+                gw = GroupWidget(
+                    group_idx, g, "EXACT DUPLICATE", similarity=100.0, threshold=100.0
+                )
                 gw.selection_changed.connect(self._on_selection_changed)
                 self._register_group_widget(gw)
                 groups_layout.addWidget(gw)
@@ -106,7 +121,13 @@ class ResultsView(QWidget):
             for g in self.visual_groups:
                 label = f"Group #{group_idx} • VISUAL DUPLICATE"
                 self._labeled_groups.append((label, g))
-                gw = GroupWidget(group_idx, g, "VISUAL DUPLICATE")
+                gw = GroupWidget(
+                    group_idx,
+                    g,
+                    "VISUAL DUPLICATE",
+                    threshold=self.threshold,
+                    exact_copy_counts=self.exact_copy_counts,
+                )
                 gw.selection_changed.connect(self._on_selection_changed)
                 self._register_group_widget(gw)
                 groups_layout.addWidget(gw)

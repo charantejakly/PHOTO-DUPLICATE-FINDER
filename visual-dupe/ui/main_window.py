@@ -79,11 +79,13 @@ class MainWindow(QMainWindow):
 
         self._worker = None
         self._results_view = None
+        self._last_threshold = float(app_settings.get("similar_threshold", 85.0))
 
     # ── Scan lifecycle ────────────────────────────────────────────────────
     def _start_scan(self, directories: list):
         threshold = float(app_settings.get("similar_threshold", 85.0))
         recursive = bool(app_settings.get("include_subfolders", True))
+        self._last_threshold = threshold
 
         self._worker = ScanWorker(directories, recursive=recursive, threshold=threshold)
         self._worker.progress.connect(self._home.update_progress)
@@ -106,7 +108,9 @@ class MainWindow(QMainWindow):
         # Remove previous results view if any
         self._remove_results_view()
 
-        self._results_view = ResultsView(exact_groups, visual_groups, records)
+        self._results_view = ResultsView(
+            exact_groups, visual_groups, records, threshold=self._last_threshold
+        )
         self._results_view.go_home.connect(self._show_home)
 
         self._stack.addWidget(self._results_view)

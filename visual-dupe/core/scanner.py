@@ -5,6 +5,7 @@ from core.image_loader import load_image_safe, extract_metadata, get_file_stats
 from core.hash_engine import get_file_hash, get_perceptual_hashes
 from core.similarity import calculate_combined_similarity
 from core.grouping import group_exact_duplicates, group_similar_images
+from core.ranking import rank_group
 from database.database import CacheDB
 
 logger = logging.getLogger(__name__)
@@ -144,8 +145,9 @@ class Scanner:
 
         Returns:
             exact_groups: list of groups with byte-identical files (SHA-256 match)
-            visual_groups: list of groups with visually similar files (perceptual hash match)
-                           NOTE: these do NOT overlap with exact_groups to keep UI clean.
+            visual_groups: list of groups with visually similar files (perceptual hash match).
+                           Each exact-duplicate group is represented ONLY by its single
+                           best-ranked copy so secondary exact copies never overlap.
             similarity_matrix: all pairs above threshold
         """
         self.cancel_flag = False
@@ -156,16 +158,27 @@ class Scanner:
         if exact_only:
             return exact_groups, [], []
 
-        # Build a set of filepaths that are already in exact groups
-        # so we can separate them in the visual results
-        exact_group_shas = set()
+        # Exclude secondary members of exact-duplicate groups from visual matching;
+        # keep only the single best representative of each exact group.
+        excluded_secondary_keys = set()
         for g in exact_groups:
-            for r in g:
-                if r.get('sha256'):
-                    exact_group_shas.add(r['sha256'])
+            _, others = rank_group(g)
+            for o in others:
+                k = canonical_path_key(o.get('filepath', ''))
+                if k:
+                    excluded_secondary_keys.add(k)
 
-        # 2. Filter: only records with valid perceptual hashes
-        valid_records = [r for r in records if r.get('phash') and r.get('dhash')]
+        # 2. Filter: only records with valid perceptual hashes, excluding exact secondaries
+        valid_records = []
+        seen_valid_keys = set()
+        for r in records:
+            if not (r.get('phash') and r.get('dhash')):
+                continue
+            k = canonical_path_key(r.get('filepath', ''))
+            if not k or k in excluded_secondary_keys or k in seen_valid_keys:
+                continue
+            seen_valid_keys.add(k)
+            valid_records.append(r)
 
         n = len(valid_records)
         similarity_matrix = []
@@ -183,16 +196,6 @@ class Scanner:
                     break
 
                 r2 = valid_records[j]
-
-                # Skip if both are in the same exact group (already handled)
-                if (r1.get('sha256') and r2.get('sha256') and
-                        r1['sha256'] == r2['sha256'] and
-                        r1['sha256'] in exact_group_shas):
-                    # Still add to matrix for completeness but at 100%
-                    similarity_matrix.append((r1['filepath'], r2['filepath'], 100.0))
-                    comparisons_done += 1
-                    continue
-
                 sim = calculate_combined_similarity(
                     r1['phash'], r2['phash'],
                     r1['dhash'], r2['dhash'],
@@ -207,20 +210,8 @@ class Scanner:
                 if comparisons_done % 5000 == 0 and progress_callback:
                     progress_callback(comparisons_done, total_comparisons, "Comparing images...")
 
-        # 3. Group all images by visual similarity
-        all_similar_groups = group_similar_images(valid_records, similarity_matrix, sim_threshold)
-
-        # 4. Separate: groups where ALL members have same SHA-256 → already in exact_groups
-        #              groups with mixed or different SHA-256 → visual_groups
-        visual_groups = []
-        for g in all_similar_groups:
-            # Check if this group's members are entirely covered by a single exact group SHA
-            shas_in_group = set(r.get('sha256', '') for r in g if r.get('sha256'))
-            if len(shas_in_group) == 1 and shas_in_group.issubset(exact_group_shas):
-                # This group is entirely an exact duplicate group — skip, already in exact_groups
-                continue
-            else:
-                visual_groups.append(g)
+        # 3. Group deduplicated representatives by visual similarity
+        visual_groups = group_similar_images(valid_records, similarity_matrix, sim_threshold)
 
         return exact_groups, visual_groups, similarity_matrix
 
