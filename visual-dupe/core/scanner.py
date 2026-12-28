@@ -4,7 +4,7 @@ import threading
 from core.paths import canonical_path_key, get_file_identity, normalize_path
 from core.image_loader import load_image_safe, extract_metadata, get_file_stats
 from core.hash_engine import get_file_hash, get_perceptual_hashes
-from core.similarity import calculate_combined_similarity
+from core.similarity import compute_similar_pairs_fast
 from core.grouping import group_exact_duplicates, group_similar_images
 from core.ranking import rank_group
 from database.database import CacheDB
@@ -221,35 +221,16 @@ class Scanner:
             seen_valid_keys.add(k)
             valid_records.append(r)
 
-        n = len(valid_records)
-        similarity_matrix = []
+        # 2. Vectorized exact pairwise comparison with per-row cancellation
+        similarity_matrix = compute_similar_pairs_fast(
+            valid_records,
+            threshold=sim_threshold,
+            cancel_event=self._cancel_event,
+            progress_callback=progress_callback,
+        )
 
-        total_comparisons = max(1, (n * (n - 1)) // 2)
-        comparisons_done = 0
-
-        for i in range(n):
-            if self.cancel_flag:
-                break
-
-            r1 = valid_records[i]
-            for j in range(i + 1, n):
-                if self.cancel_flag:
-                    break
-
-                r2 = valid_records[j]
-                sim = calculate_combined_similarity(
-                    r1['phash'], r2['phash'],
-                    r1['dhash'], r2['dhash'],
-                    r1.get('ahash', ''), r2.get('ahash', '')
-                )
-
-                if sim >= sim_threshold:
-                    similarity_matrix.append((r1['filepath'], r2['filepath'], sim))
-
-                comparisons_done += 1
-
-                if comparisons_done % 5000 == 0 and progress_callback:
-                    progress_callback(comparisons_done, total_comparisons, "Comparing images...")
+        if self._cancel_event.is_set():
+            return exact_groups, [], []
 
         # 3. Group deduplicated representatives by visual similarity
         visual_groups = group_similar_images(valid_records, similarity_matrix, sim_threshold)
