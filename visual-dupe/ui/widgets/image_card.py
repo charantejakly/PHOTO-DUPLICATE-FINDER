@@ -1,0 +1,101 @@
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QCheckBox
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap, QImage
+from workers.thumbnail_worker import ThumbnailWorker
+import os
+
+
+class ImageCard(QWidget):
+    selection_changed = Signal(bool, str)  # is_checked, filepath
+
+    def __init__(self, record: dict, is_recommended: bool = False, parent=None):
+        super().__init__(parent)
+        self.record = record
+        self.filepath = record['filepath']
+        self.is_recommended = is_recommended
+        self._thumbnail_worker = None
+
+        self.setup_ui()
+        self.load_thumbnail()
+
+    def setup_ui(self):
+        # Use a local variable, NOT self.layout (avoids shadowing Qt's layout() method)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(4)
+
+        self.setStyleSheet("""
+            ImageCard {
+                background-color: #2A2A2E;
+                border-radius: 8px;
+                border: 1px solid #3A3A3F;
+            }
+            QLabel {
+                color: #E0E0E0;
+                background: transparent;
+            }
+            QCheckBox {
+                color: #FFFFFF;
+                background: transparent;
+            }
+        """)
+        self.setMinimumWidth(180)
+        self.setMaximumWidth(210)
+
+        # Thumbnail label
+        self.lbl_thumb = QLabel()
+        self.lbl_thumb.setAlignment(Qt.AlignCenter)
+        self.lbl_thumb.setFixedSize(160, 130)
+        self.lbl_thumb.setStyleSheet("background-color: #1A1A1E; border-radius: 4px; color: #666;")
+        self.lbl_thumb.setText("Loading...")
+        main_layout.addWidget(self.lbl_thumb, alignment=Qt.AlignCenter)
+
+        # Recommendation badge
+        if self.is_recommended:
+            lbl_rec = QLabel("✓ Keep This")
+            lbl_rec.setStyleSheet(
+                "color: #4CAF50; font-weight: bold; font-size: 11px; "
+                "background: #1A3A1A; border-radius: 3px; padding: 2px 4px;"
+            )
+            lbl_rec.setAlignment(Qt.AlignCenter)
+            main_layout.addWidget(lbl_rec)
+
+        # Filename checkbox (used for selection)
+        filename = os.path.basename(self.filepath)
+        self.checkbox = QCheckBox(filename)
+        self.checkbox.setStyleSheet("font-size: 10px; font-weight: bold;")
+        self.checkbox.toggled.connect(self._on_check_toggled)
+        main_layout.addWidget(self.checkbox)
+
+        # Image details
+        w = self.record.get('width', 0)
+        h = self.record.get('height', 0)
+        size_mb = self.record.get('file_size', 0) / (1024 * 1024)
+        fmt = self.record.get('format', 'UNKNOWN')
+        details = f"{w} × {h}  |  {size_mb:.1f} MB\n{fmt}\n{self.filepath}"
+
+        lbl_details = QLabel(details)
+        lbl_details.setStyleSheet("font-size: 9px; color: #AAAAAA;")
+        lbl_details.setWordWrap(True)
+        main_layout.addWidget(lbl_details)
+
+    def load_thumbnail(self):
+        self._thumbnail_worker = ThumbnailWorker(self.filepath, size=(160, 130))
+        self._thumbnail_worker.thumbnail_ready.connect(self._set_thumbnail)
+        self._thumbnail_worker.start()
+
+    def _set_thumbnail(self, filepath: str, pixmap: QPixmap):
+        if filepath == self.filepath and not pixmap.isNull():
+            self.lbl_thumb.setText("")
+            self.lbl_thumb.setPixmap(
+                pixmap.scaled(160, 130, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+
+    def _on_check_toggled(self, checked: bool):
+        self.selection_changed.emit(checked, self.filepath)
+
+    def set_checked(self, state: bool):
+        self.checkbox.setChecked(state)
+
+    def is_checked(self) -> bool:
+        return self.checkbox.isChecked()
