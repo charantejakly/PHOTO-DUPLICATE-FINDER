@@ -1,45 +1,74 @@
 import json
+import logging
 import os
 
-SETTINGS_FILE = "config.json"
+logger = logging.getLogger(__name__)
+
+_APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS_FILE = os.path.join(_APP_DIR, "config.json")
 
 DEFAULT_SETTINGS = {
-    "theme": "dark",
-    "exact_threshold": 100.0,
-    "near_duplicate_threshold": 95.0,
     "similar_threshold": 85.0,
     "include_subfolders": True,
-    "delete_to_recycle_bin": True,
-    "confirm_deletion": True
 }
 
+
+def validate_threshold(value, default: float = 85.0) -> float:
+    """Validates and coerces a similarity threshold into [0.0, 100.0]."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    if num < 0.0 or num > 100.0 or num != num:  # rejects NaN
+        return default
+    return num
+
+
 class Settings:
-    def __init__(self):
+    def __init__(self, settings_file: str = SETTINGS_FILE):
+        self.settings_file = settings_file
         self.settings = DEFAULT_SETTINGS.copy()
         self.load()
-        
+
     def load(self):
-        if os.path.exists(SETTINGS_FILE):
-            try:
-                with open(SETTINGS_FILE, 'r') as f:
-                    loaded = json.load(f)
-                    self.settings.update(loaded)
-            except Exception:
-                pass
-                
+        if not os.path.exists(self.settings_file):
+            return
+        try:
+            with open(self.settings_file, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                logger.warning(f"Settings file {self.settings_file} must contain a JSON object; using defaults.")
+                return
+            if "similar_threshold" in loaded:
+                self.settings["similar_threshold"] = validate_threshold(
+                    loaded["similar_threshold"], DEFAULT_SETTINGS["similar_threshold"]
+                )
+            if "include_subfolders" in loaded:
+                if isinstance(loaded["include_subfolders"], bool):
+                    self.settings["include_subfolders"] = loaded["include_subfolders"]
+                else:
+                    logger.warning("Invalid include_subfolders setting; using default.")
+        except Exception as e:
+            logger.warning(f"Failed to load settings from {self.settings_file}: {e}")
+
     def save(self):
         try:
-            with open(SETTINGS_FILE, 'w') as f:
+            with open(self.settings_file, 'w', encoding='utf-8') as f:
                 json.dump(self.settings, f, indent=4)
-        except Exception:
-            pass
-            
+        except Exception as e:
+            logger.error(f"Failed to save settings to {self.settings_file}: {e}")
+
     def get(self, key, default=None):
         return self.settings.get(key, default)
-        
+
     def set(self, key, value):
+        if key == "similar_threshold":
+            value = validate_threshold(value, DEFAULT_SETTINGS["similar_threshold"])
+        elif key == "include_subfolders":
+            value = bool(value)
         self.settings[key] = value
         self.save()
+
 
 # Global settings instance
 app_settings = Settings()

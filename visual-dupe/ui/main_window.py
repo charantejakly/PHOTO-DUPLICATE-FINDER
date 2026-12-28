@@ -4,7 +4,7 @@ from ui.home_view import HomeView
 from ui.results_view import ResultsView
 from workers.scan_worker import ScanWorker
 from workers.thumbnail_worker import get_thumbnail_pool
-from config.settings import app_settings
+from config.settings import app_settings, validate_threshold
 import logging
 
 logger = logging.getLogger(__name__)
@@ -18,9 +18,6 @@ QWidget {
     font-family: 'Segoe UI', 'Arial', sans-serif;
     font-size: 13px;
     background-color: transparent;
-}
-QMainWindow::centralWidget {
-    background-color: #0E0E12;
 }
 QScrollBar:vertical {
     background: #1A1A1E;
@@ -87,13 +84,13 @@ class MainWindow(QMainWindow):
 
         self._worker = None
         self._results_view = None
-        self._last_threshold = float(app_settings.get("similar_threshold", 85.0))
+        self._last_threshold = validate_threshold(app_settings.get("similar_threshold", 85.0))
 
     # ── Scan lifecycle ────────────────────────────────────────────────────
     def _start_scan(self, directories: list):
         if self._worker is not None and self._worker.isRunning():
             return
-        threshold = float(app_settings.get("similar_threshold", 85.0))
+        threshold = validate_threshold(app_settings.get("similar_threshold", 85.0))
         recursive = bool(app_settings.get("include_subfolders", True))
         self._last_threshold = threshold
 

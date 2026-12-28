@@ -1,4 +1,5 @@
-from PIL import Image, ExifTags
+import hashlib
+from PIL import Image
 import imagehash
 import logging
 
@@ -7,7 +8,6 @@ logger = logging.getLogger(__name__)
 
 def get_file_hash(filepath: str, block_size: int = 65536) -> str:
     """Calculates SHA-256 hash for exact duplicate detection."""
-    import hashlib
     sha256 = hashlib.sha256()
     try:
         with open(filepath, 'rb') as f:

@@ -139,7 +139,7 @@ class ResultsView(QWidget):
         if not self.exact_groups and not self.visual_groups:
             lbl_empty = QLabel(
                 "No duplicate or similar images found.\n\n"
-                "If you expected results, try lowering the similarity threshold in Settings."
+                "If you expected results, try lowering the similarity threshold on the Home screen."
             )
             lbl_empty.setAlignment(Qt.AlignCenter)
             lbl_empty.setStyleSheet("font-size: 15px; color: #666666; margin: 60px 0;")

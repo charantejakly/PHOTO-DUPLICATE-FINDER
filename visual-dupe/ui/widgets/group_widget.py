@@ -37,7 +37,7 @@ class GroupWidget(QFrame):
 
         self.setFrameShape(QFrame.StyledPanel)
         self.setStyleSheet("""
-            GroupWidget, QFrame {
+            GroupWidget {
                 background-color: #1C1C20;
                 border: 1px solid #333340;
                 border-radius: 10px;
@@ -135,7 +135,7 @@ class GroupWidget(QFrame):
         # --- Horizontal scroll area of image cards ---
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(290)
+        scroll.setFixedHeight(335)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")

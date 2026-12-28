@@ -1,10 +1,11 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QListWidget, QListWidgetItem, QProgressBar, QFileDialog,
-    QSizePolicy, QFrame
+    QListWidget, QProgressBar, QFileDialog, QFrame,
+    QCheckBox, QDoubleSpinBox
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from config.settings import app_settings, validate_threshold
 from core.paths import canonical_path_key, normalize_path
 import os
 
@@ -36,7 +37,7 @@ class HomeView(QWidget):
             "Find duplicate and visually similar images\n"
             "— by what they actually look like, not their filenames."
         )
-        lbl_subtitle.setStyleSheet("font-size: 15px; color: #888888; line-height: 1.5;")
+        lbl_subtitle.setStyleSheet("font-size: 15px; color: #888888;")
         lbl_subtitle.setAlignment(Qt.AlignCenter)
         root.addWidget(lbl_subtitle)
 
@@ -86,6 +87,30 @@ class HomeView(QWidget):
         btn_row.addWidget(btn_remove)
 
         btn_row.addStretch()
+
+        # ── Inline scan options ──────────────────────────────────────────
+        lbl_thr = QLabel("Similarity:")
+        lbl_thr.setStyleSheet("font-size: 12px; color: #CCCCCC;")
+        btn_row.addWidget(lbl_thr)
+
+        self.spin_threshold = QDoubleSpinBox()
+        self.spin_threshold.setRange(50.0, 100.0)
+        self.spin_threshold.setSingleStep(1.0)
+        self.spin_threshold.setSuffix("%")
+        self.spin_threshold.setValue(validate_threshold(app_settings.get("similar_threshold", 85.0)))
+        self.spin_threshold.setStyleSheet(
+            "QDoubleSpinBox { background:#1A1A1E; color:#E0E0E0; border:1px solid #444; "
+            "border-radius:4px; padding:4px 8px; }"
+        )
+        self.spin_threshold.valueChanged.connect(lambda v: app_settings.set("similar_threshold", v))
+        btn_row.addWidget(self.spin_threshold)
+
+        self.chk_subfolders = QCheckBox("Include subfolders")
+        self.chk_subfolders.setChecked(bool(app_settings.get("include_subfolders", True)))
+        self.chk_subfolders.setStyleSheet("font-size: 12px; color: #CCCCCC;")
+        self.chk_subfolders.toggled.connect(lambda checked: app_settings.set("include_subfolders", checked))
+        btn_row.addWidget(self.chk_subfolders)
+
         root.addLayout(btn_row)
 
         # ── Scan button ──────────────────────────────────────────────────
@@ -182,11 +207,16 @@ class HomeView(QWidget):
 
     def dropEvent(self, event: QDropEvent):
         added = []
+        skipped_files = 0
         for url in event.mimeData().urls():
             path = url.toLocalFile()
             if os.path.isdir(path):
                 added.append(path)
+            else:
+                skipped_files += 1
         self.add_directories(added)
+        if skipped_files:
+            self.show_status(f"Ignored {skipped_files} dropped file(s); please drop folders.")
 
     def add_directories(self, folder_list: list):
         for folder in folder_list:

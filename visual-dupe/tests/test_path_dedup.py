@@ -81,7 +81,7 @@ def test_grouping_deduplicates_paths_with_slash_and_case_mismatch(tmp_path: Path
     assert group_similar_images(records, sim, threshold=85.0) == []
 
 
-def test_home_view_deduplicates_directories(tmp_path: Path, qapp=None):
+def test_home_view_deduplicates_directories(tmp_path: Path):
     from PySide6.QtWidgets import QApplication
     from ui.home_view import HomeView
 

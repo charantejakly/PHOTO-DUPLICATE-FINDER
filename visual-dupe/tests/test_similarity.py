@@ -1,4 +1,3 @@
-from pathlib import Path
 from core.similarity import calculate_similarity, calculate_combined_similarity
 from core.ranking import calculate_quality_score, rank_group
 
