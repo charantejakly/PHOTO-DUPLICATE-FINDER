@@ -27,5 +27,7 @@ dist/
 
 # Backups & OS files
 backups/
+no need/
+*.lnk
 .DS_Store
 Thumbs.db
