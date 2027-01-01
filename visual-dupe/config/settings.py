@@ -1,10 +1,45 @@
 import json
 import logging
 import os
+import sys
 
 logger = logging.getLogger(__name__)
 
-_APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP_VERSION = "1.0.0"
+
+
+def get_resource_path(relative_path: str) -> str:
+    """Resolves bundled asset paths for both source runs and PyInstaller frozen builds."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        base_dir = sys._MEIPASS
+    else:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, relative_path)
+
+
+def get_data_dir() -> str:
+    """
+    Returns the writable folder for config.json, cache.db, and visual_dupe.log.
+    In frozen builds, prefers the EXE folder (portable mode) and falls back to
+    %LOCALAPPDATA%\\VisualDupe if the EXE folder is read-only.
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        probe_path = os.path.join(exe_dir, ".visual_dupe_write_test")
+        try:
+            with open(probe_path, "w", encoding="utf-8") as f:
+                f.write("")
+            os.remove(probe_path)
+            return exe_dir
+        except OSError:
+            local_base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            fallback = os.path.join(local_base, "VisualDupe")
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+_APP_DIR = get_data_dir()
 SETTINGS_FILE = os.path.join(_APP_DIR, "config.json")
 
 DEFAULT_SETTINGS = {

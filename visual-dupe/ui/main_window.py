@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config.settings import app_settings, validate_theme, validate_threshold
+from config.settings import app_settings, get_data_dir, validate_theme, validate_threshold
 from ui.home_view import HomeView
 from ui.results_view import ResultsView
 from ui.scanning_view import ScanningView
@@ -35,9 +35,7 @@ class MainWindow(QMainWindow):
         self.resize(1240, 800)
 
         if db_path is None:
-            app_dir = os.path.dirname(os.path.abspath(__file__))
-            base_dir = os.path.dirname(app_dir)
-            db_path = os.path.join(base_dir, "cache.db")
+            db_path = os.path.join(get_data_dir(), "cache.db")
         self._db_path = db_path
 
         theme_name = validate_theme(app_settings.get("theme", "dark"), "dark")

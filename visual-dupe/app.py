@@ -4,20 +4,20 @@ import sys
 
 
 def _resolve_application_path() -> str:
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+    from config.settings import get_data_dir
+    return get_data_dir()
 
 
 def _configure_logging(app_path: str):
     log_path = os.path.join(app_path, "visual_dupe.log")
+    handlers = [logging.FileHandler(log_path, encoding="utf-8")]
+    # In --windowed frozen builds sys.stdout may be None
+    if sys.stdout is not None:
+        handlers.insert(0, logging.StreamHandler(sys.stdout))
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-        handlers=[
-            logging.StreamHandler(sys.stdout),
-            logging.FileHandler(log_path, encoding="utf-8"),
-        ],
+        handlers=handlers,
     )
 
 
@@ -40,13 +40,31 @@ def main():
     _install_excepthook()
 
     # Import Qt / app modules AFTER chdir and logging setup so config.json/log paths resolve cleanly
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
+    from config.settings import APP_VERSION, get_resource_path
     from ui.main_window import MainWindow
 
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VisualDupe.Desktop.1")
+        except Exception:
+            pass
+
     app = QApplication(sys.argv)
+    app.setApplicationName("Visual Dupe")
+    app.setApplicationVersion(APP_VERSION)
     app.setStyle("Fusion")
 
+    icon_path = get_resource_path(os.path.join("ui", "assets", "visual_dupe.ico"))
+    if os.path.exists(icon_path):
+        app_icon = QIcon(icon_path)
+        app.setWindowIcon(app_icon)
+
     window = MainWindow()
+    if os.path.exists(icon_path):
+        window.setWindowIcon(QIcon(icon_path))
     window.show()
 
     sys.exit(app.exec())

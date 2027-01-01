@@ -1,5 +1,7 @@
 import os
 
+from config.settings import get_resource_path
+
 DARK_THEME = {
     "name": "dark",
     "label": "Obsidian Aurora",
@@ -97,7 +99,7 @@ LIGHT_THEME = {
     "disabled_fg": "#9CA3AF",
 }
 
-_CHECK_SVG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "check_white.svg")
+_CHECK_SVG = get_resource_path(os.path.join("ui", "assets", "check_white.svg"))
 
 
 def get_theme(name: str = "dark") -> dict:
