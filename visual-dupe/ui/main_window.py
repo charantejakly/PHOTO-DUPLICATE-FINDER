@@ -45,7 +45,9 @@ class MainWindow(QMainWindow):
 
         self._worker: ScanWorker | None = None
         self._results_view: ResultsView | None = None
+        self._last_directories: list[str] = []
         self._last_threshold = validate_threshold(app_settings.get("similar_threshold", 85.0))
+        self._last_recursive = bool(app_settings.get("include_subfolders", True))
 
         self._setup_shell()
         self.apply_theme(self._theme)
@@ -142,24 +144,52 @@ class MainWindow(QMainWindow):
             self._cancel_scan()
 
     # ── Scan lifecycle ───────────────────────────────────────────────────
-    def _start_scan(self, directories: list):
+    def _start_scan(
+        self,
+        directories: list,
+        threshold: float | None = None,
+        recursive: bool | None = None,
+    ):
         if self._worker is not None and self._worker.isRunning():
             return
-        threshold = validate_threshold(app_settings.get("similar_threshold", 85.0))
-        recursive = bool(app_settings.get("include_subfolders", True))
-        self._last_threshold = threshold
+        if threshold is None:
+            threshold = validate_threshold(app_settings.get("similar_threshold", 85.0))
+        else:
+            threshold = validate_threshold(threshold)
+        if recursive is None:
+            recursive = bool(app_settings.get("include_subfolders", True))
+        else:
+            recursive = bool(recursive)
 
+        self._last_directories = list(directories)
+        self._last_threshold = threshold
+        self._last_recursive = recursive
+
+        self._remove_results_view()
         self._scanning.reset()
         self._lbl_top_sub.setText("Scanning in progress")
         self._stack.setCurrentWidget(self._scanning)
 
         self._worker = ScanWorker(
-            directories, recursive=recursive, threshold=threshold, db_path=self._db_path
+            self._last_directories,
+            recursive=self._last_recursive,
+            threshold=self._last_threshold,
+            db_path=self._db_path,
         )
         self._worker.progress.connect(self._scanning.update_progress)
         self._worker.finished_scan.connect(self._on_scan_finished)
         self._worker.error.connect(self._on_scan_error)
         self._worker.start()
+
+    def _rescan_last(self):
+        if not self._last_directories:
+            self._show_home()
+            return
+        self._start_scan(
+            self._last_directories,
+            threshold=self._last_threshold,
+            recursive=self._last_recursive,
+        )
 
     def _cancel_scan(self):
         if self._worker and self._worker.isRunning():
@@ -187,6 +217,7 @@ class MainWindow(QMainWindow):
             theme=self._theme,
         )
         self._results_view.go_home.connect(self._show_home)
+        self._results_view.rescan_requested.connect(self._rescan_last)
 
         self._stack.addWidget(self._results_view)
         self._lbl_top_sub.setText(f"Scan Results  ·  {int(round(self._last_threshold))}% similarity threshold")

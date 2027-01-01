@@ -26,6 +26,7 @@ _LAZY_BATCH_SIZE = 15
 
 class ResultsView(QWidget):
     go_home = Signal()
+    rescan_requested = Signal()
 
     def __init__(
         self,
@@ -76,6 +77,8 @@ class ResultsView(QWidget):
         self._set_filter("all")
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.go_home.emit)
+        QShortcut(QKeySequence("F5"), self, activated=self._trigger_rescan_if_visible)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self._trigger_rescan_if_visible)
 
     def _build_group_specs(self):
         idx = 1
@@ -138,6 +141,16 @@ class ResultsView(QWidget):
             self._filter_buttons[key] = btn
 
         hdr.addStretch()
+
+        self.btn_rescan = QPushButton("↻  Refresh / Rescan")
+        self.btn_rescan.setCursor(Qt.PointingHandCursor)
+        self.btn_rescan.setToolTip(
+            "Re-scan the same folders with the same settings to double-check after cleanup (F5)"
+        )
+        self.btn_rescan.setAccessibleName("Refresh and Rescan")
+        self.btn_rescan.clicked.connect(self.rescan_requested.emit)
+        self.btn_rescan.setVisible(False)
+        hdr.addWidget(self.btn_rescan)
 
         self.btn_home = QPushButton("←  New Scan")
         self.btn_home.setCursor(Qt.PointingHandCursor)
@@ -232,6 +245,12 @@ class ResultsView(QWidget):
         t = theme
         self.setStyleSheet(f"ResultsView {{ background: {t['bg']}; }}")
         self._lbl_title.setStyleSheet(f"font-size: 22px; font-weight: 800; color: {t['text']};")
+        self.btn_rescan.setStyleSheet(
+            f"QPushButton {{ background: {t['sim_bg']}; color: {t['sim_text']}; "
+            f"border: 1px solid {t['sim_border']}; border-radius: 10px; "
+            "padding: 7px 16px; font-weight: 700; }}"
+            f"QPushButton:hover {{ border-color: {t['sim']}; color: {t['text']}; }}"
+        )
         self.btn_home.setStyleSheet(
             f"QPushButton {{ background: {t['surface']}; color: {t['text']}; "
             f"border: 1px solid {t['border_strong']}; border-radius: 10px; "
@@ -458,6 +477,7 @@ class ResultsView(QWidget):
         dlg.selection_toggled.connect(self._on_selection_changed)
         dlg.finished.connect(lambda _: setattr(self, "_active_compare", None))
         self._active_compare = dlg
+        dlg.showMaximized()
         dlg.exec()
 
     def _on_selection_changed(self, checked: bool, filepath: str):
@@ -512,6 +532,10 @@ class ResultsView(QWidget):
             self.btn_delete.setText(f"Move to Recycle Bin ({count})")
             self.btn_delete.setEnabled(True)
             self.btn_clear_all.setEnabled(True)
+
+    def _trigger_rescan_if_visible(self):
+        if not self.btn_rescan.isHidden():
+            self.rescan_requested.emit()
 
     def _delete_selected(self):
         if not self.selected_files:
@@ -572,6 +596,9 @@ class ResultsView(QWidget):
         ]
 
         msg = f"Moved {len(recycled)} file{'s' if len(recycled) != 1 else ''} to Recycle Bin."
+        if recycled:
+            self.btn_rescan.setVisible(True)
+            msg += "\n\nClick '↻ Refresh / Rescan' (or press F5) to re-scan with the same settings and double-check."
         if failed:
             lines = [f"{os.path.basename(fp)}: {reason}" for fp, reason in failed]
             msg += f"\n\nSkipped / Failed ({len(failed)}):\n" + "\n".join(lines)

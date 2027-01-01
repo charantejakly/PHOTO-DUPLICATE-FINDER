@@ -1,8 +1,9 @@
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QDialog,
     QFrame,
@@ -54,8 +55,22 @@ class CompareDialog(QDialog):
         self._cand_pixmap: QPixmap | None = None
 
         self.setWindowTitle(f"Side-by-Side Compare — {group_title}")
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowMaximizeButtonHint
+            | Qt.WindowMinimizeButtonHint
+            | Qt.WindowCloseButtonHint
+        )
         self.setMinimumSize(940, 600)
-        self.resize(1160, 720)
+        screen = parent.screen() if (parent is not None and parent.screen() is not None) else QApplication.primaryScreen()
+        if screen is not None:
+            self._avail_geo = screen.availableGeometry()
+            self.setGeometry(self._avail_geo)
+        else:
+            self._avail_geo = None
+            self.resize(1400, 860)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
+
         self._setup_ui()
         self.apply_theme(self._theme)
         self._load_keep_preview()
@@ -67,8 +82,8 @@ class CompareDialog(QDialog):
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(16)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(12)
 
         header = QHBoxLayout()
         self._lbl_title = QLabel()
@@ -98,8 +113,8 @@ class CompareDialog(QDialog):
         self._keep_panel = QFrame()
         self._keep_panel.setObjectName("keepPanel")
         kp = QVBoxLayout(self._keep_panel)
-        kp.setContentsMargins(16, 14, 16, 14)
-        kp.setSpacing(10)
+        kp.setContentsMargins(12, 10, 12, 10)
+        kp.setSpacing(8)
 
         kh = QHBoxLayout()
         self._lbl_keep_name = QLabel(os.path.basename(self.keep_record["filepath"]))
@@ -114,7 +129,7 @@ class CompareDialog(QDialog):
         self.lbl_keep_img = QLabel("Loading preview...")
         self.lbl_keep_img.setAlignment(Qt.AlignCenter)
         self.lbl_keep_img.setMinimumSize(380, 260)
-        self.lbl_keep_img.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.lbl_keep_img.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         kp.addWidget(self.lbl_keep_img, 1)
 
         self._keep_meta_labels = self._build_meta_grid(kp)
@@ -126,8 +141,8 @@ class CompareDialog(QDialog):
         self._cand_panel = QFrame()
         self._cand_panel.setObjectName("candPanel")
         cp = QVBoxLayout(self._cand_panel)
-        cp.setContentsMargins(16, 14, 16, 14)
-        cp.setSpacing(10)
+        cp.setContentsMargins(12, 10, 12, 10)
+        cp.setSpacing(8)
 
         ch = QHBoxLayout()
         self._lbl_cand_name = QLabel()
@@ -141,7 +156,7 @@ class CompareDialog(QDialog):
         self.lbl_cand_img = QLabel("Loading preview...")
         self.lbl_cand_img.setAlignment(Qt.AlignCenter)
         self.lbl_cand_img.setMinimumSize(380, 260)
-        self.lbl_cand_img.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.lbl_cand_img.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         cp.addWidget(self.lbl_cand_img, 1)
 
         self._cand_meta_labels = self._build_meta_grid(cp)
@@ -221,9 +236,16 @@ class CompareDialog(QDialog):
             f"#candPanel {{ background: {t['surface']}; border: 2px solid {bd}; border-radius: 16px; }}"
         )
 
+    def _preview_decode_size(self) -> tuple[int, int]:
+        if self._avail_geo is not None:
+            w = max(1600, min(2560, int(self._avail_geo.width() * 0.9)))
+            h = max(1200, min(1920, int(self._avail_geo.height() * 0.9)))
+            return (w, h)
+        return (1600, 1200)
+
     def _load_keep_preview(self):
         fp = self.keep_record["filepath"]
-        task = ThumbnailTask(fp, size=(960, 720))
+        task = ThumbnailTask(fp, size=self._preview_decode_size())
         task.signals.thumbnail_ready.connect(self._on_keep_ready)
         task.signals.thumbnail_failed.connect(lambda _: self.lbl_keep_img.setText("Preview unavailable"))
         self._active_tasks.append(task)
@@ -271,7 +293,7 @@ class CompareDialog(QDialog):
         self.lbl_cand_img.setText("Loading preview...")
 
         fp = cand["filepath"]
-        task = ThumbnailTask(fp, size=(960, 720))
+        task = ThumbnailTask(fp, size=self._preview_decode_size())
         task.signals.thumbnail_ready.connect(self._on_cand_ready)
         task.signals.thumbnail_failed.connect(self._on_cand_failed)
         self._active_tasks.append(task)
@@ -298,11 +320,11 @@ class CompareDialog(QDialog):
         kdir = os.path.dirname(keep["filepath"])
         cdir = os.path.dirname(cand["filepath"])
         self._keep_meta_labels["path"].setText(
-            self._keep_meta_labels["path"].fontMetrics().elidedText(kdir, Qt.ElideMiddle, 340)
+            self._keep_meta_labels["path"].fontMetrics().elidedText(kdir, Qt.ElideMiddle, 560)
         )
         self._keep_meta_labels["path"].setToolTip(keep["filepath"])
         self._cand_meta_labels["path"].setText(
-            self._cand_meta_labels["path"].fontMetrics().elidedText(cdir, Qt.ElideMiddle, 340)
+            self._cand_meta_labels["path"].fontMetrics().elidedText(cdir, Qt.ElideMiddle, 560)
         )
         self._cand_meta_labels["path"].setToolTip(cand["filepath"])
 
@@ -337,6 +359,10 @@ class CompareDialog(QDialog):
                     self.lbl_cand_img.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
                 )
             )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._rescale_previews)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -176,6 +176,10 @@ def test_compare_dialog_syncs_selection_and_cycles_candidates(tmp_path: Path):
     dlg = CompareDialog(
         r_keep, [r_c1, r_c2], match_info, selected, "Group #1 (SIMILAR)", theme=get_theme("dark")
     )
+    assert bool(dlg.windowState() & Qt.WindowMaximized)
+    assert bool(dlg.windowFlags() & Qt.WindowMaximizeButtonHint)
+    dw, dh = dlg._preview_decode_size()
+    assert dw >= 1600 and dh >= 1200
     dlg.selection_toggled.connect(lambda ch, fp: toggled.append((ch, fp)))
     dlg.chk_select_cand.setChecked(True)
     assert toggled == [(True, str(p_c1))]
@@ -212,3 +216,114 @@ def test_home_view_keeps_folders_and_slider_sync(tmp_path: Path, monkeypatch):
     assert isolated.get("similar_threshold") == 96.0
     assert "Nearly identical" in home._lbl_hint_title.text()
     home.close()
+
+
+def test_refresh_rescan_button_appears_after_recycle_and_rescans_same_settings(tmp_path: Path, monkeypatch):
+    import ui.results_view as rv_mod
+    import ui.main_window as mw_mod
+    from core.hash_engine import get_file_hash
+
+    _ = QApplication.instance() or QApplication([])
+    p_keep = tmp_path / "keep.jpg"
+    p_dup = tmp_path / "dup.jpg"
+    _make_gen_img(p_keep, (20, 120, 200), (320, 240))
+    p_dup.write_bytes(p_keep.read_bytes())
+
+    st1, st2 = p_keep.stat(), p_dup.stat()
+    sha = get_file_hash(str(p_keep))
+    r_keep = {**_rec(p_keep, sha, "0" * 16, (320, 240), st1.st_size, "JPEG"), "modified_time": st1.st_mtime}
+    r_dup = {**_rec(p_dup, sha, "0" * 16, (320, 240), st2.st_size, "JPEG"), "modified_time": st2.st_mtime}
+
+    # Test 1: button hidden before recycling, stays hidden if user cancels confirmation
+    rv = ResultsView([[r_keep, r_dup]], [], [r_keep, r_dup], threshold=91.0, theme=get_theme("dark"))
+    assert rv.btn_rescan.isHidden()
+
+    rv.selected_files.add(canonical_path_key(str(p_dup)))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    rv._delete_selected()
+    assert rv.btn_rescan.isHidden()
+
+    # Test 2: button stays hidden if 0 files actually recycled (all failed)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(
+        rv_mod,
+        "recycle_verified_files",
+        lambda *a, **k: {"blocked_groups": [], "recycled": [], "failed": [(str(p_dup), "mock fail")]},
+    )
+    rv._delete_selected()
+    assert rv.btn_rescan.isHidden()
+
+    # Test 3: button appears once at least 1 file is recycled, and emits rescan_requested
+    monkeypatch.setattr(
+        rv_mod,
+        "recycle_verified_files",
+        lambda *a, **k: {"blocked_groups": [], "recycled": [str(p_dup)], "failed": []},
+    )
+    emitted = []
+    rv.rescan_requested.connect(lambda: emitted.append(True))
+    rv._delete_selected()
+    assert not rv.btn_rescan.isHidden()
+    rv.btn_rescan.click()
+    assert emitted == [True]
+    rv.cancel_pending_thumbnails()
+    rv.close()
+
+    # Test 4: MainWindow._rescan_last re-runs ScanWorker with the exact same dirs, threshold & recursive
+    tmp_cfg = tmp_path / "config.json"
+    isolated = settings_mod.Settings(str(tmp_cfg))
+    isolated.set("similar_threshold", 91.0)
+    isolated.set("include_subfolders", False)
+    monkeypatch.setattr(mw_mod, "app_settings", isolated)
+
+    captured_calls = []
+
+    class DummyWorker:
+        def __init__(self, directories, recursive=True, threshold=85.0, db_path="cache.db"):
+            captured_calls.append({
+                "directories": list(directories),
+                "recursive": recursive,
+                "threshold": threshold,
+                "db_path": db_path,
+            })
+            self.is_cancelled = False
+
+            class _Sig:
+                def connect(self, fn):
+                    pass
+
+            self.progress = _Sig()
+            self.finished_scan = _Sig()
+            self.error = _Sig()
+
+        def isRunning(self):
+            return False
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.is_cancelled = True
+
+        def wait(self, ms=0):
+            return True
+
+    monkeypatch.setattr(mw_mod, "ScanWorker", DummyWorker)
+    win = MainWindow(db_path=str(tmp_path / "cache.db"))
+    win._start_scan([str(tmp_path)])
+    # Change app_settings afterwards to confirm _rescan_last uses the exact previous scan settings
+    isolated.set("similar_threshold", 70.0)
+    isolated.set("include_subfolders", True)
+    win._on_scan_finished([[r_keep, r_dup]], [], [r_keep, r_dup])
+    assert win._stack.currentWidget() is win._results_view
+
+    win._results_view.rescan_requested.emit()
+    assert win._stack.currentWidget() is win._scanning
+    assert win._results_view is None
+    assert len(captured_calls) == 2
+    assert captured_calls[1] == captured_calls[0]
+    assert captured_calls[1]["threshold"] == 91.0
+    assert captured_calls[1]["recursive"] is False
+    assert captured_calls[1]["directories"] == [str(tmp_path)]
+    win.close()
+
