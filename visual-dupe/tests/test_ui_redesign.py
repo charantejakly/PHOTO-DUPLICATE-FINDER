@@ -199,6 +199,98 @@ def test_compare_dialog_syncs_selection_and_cycles_candidates(tmp_path: Path):
     dlg.close()
 
 
+def test_compare_overlay_blend_and_pixel_diff_math():
+    from PySide6.QtGui import QColor, QImage
+    from ui.widgets.compare_dialog import build_overlay_blend, build_pixel_diff
+
+    # Use odd width (33) to catch any Qt 4-byte row padding bugs!
+    a = QImage(33, 20, QImage.Format_RGB888)
+    a.fill(QColor(0, 0, 0))
+    b = QImage(33, 20, QImage.Format_RGB888)
+    b.fill(QColor(100, 200, 50))
+
+    blend0 = build_overlay_blend(a, b, 0.0)
+    assert blend0.pixelColor(5, 5).getRgb()[:3] == (0, 0, 0)
+    blend1 = build_overlay_blend(a, b, 1.0)
+    assert blend1.pixelColor(5, 5).getRgb()[:3] == (100, 200, 50)
+    blend50 = build_overlay_blend(a, b, 0.5)
+    r, g, bl = blend50.pixelColor(5, 5).getRgb()[:3]
+    assert 48 <= r <= 52 and 98 <= g <= 102 and 23 <= bl <= 27
+
+    # Identical images -> 0% changed, pure black diff
+    diff_same, stats_same = build_pixel_diff(b, b, gain=4.0)
+    assert stats_same["pct_changed"] == 0.0
+    assert stats_same["mean_diff"] == 0.0
+    assert diff_same.pixelColor(10, 10).getRgb()[:3] == (0, 0, 0)
+
+    # Single changed pixel with mismatched candidate resolution
+    c = QImage(66, 40, QImage.Format_RGB888)
+    c.fill(QColor(0, 0, 0))
+    c.setPixelColor(10, 10, QColor(20, 0, 0))
+    c.setPixelColor(11, 10, QColor(20, 0, 0))
+    diff_img, stats_diff = build_pixel_diff(a, c, gain=4.0)
+    assert diff_img.size() == a.size()
+    assert stats_diff["pct_changed"] > 0.0
+    assert stats_diff["max_diff"] > 0
+
+
+def test_compare_dialog_overlay_mode_ui_and_checkbox_sync(tmp_path: Path):
+    _ = QApplication.instance() or QApplication([])
+    p_keep = tmp_path / "k.jpg"
+    p_cand = tmp_path / "c.jpg"
+    _make_gen_img(p_keep, (20, 120, 200), (320, 240))
+    _make_gen_img(p_cand, (200, 60, 80), (320, 240))
+
+    r_keep = _rec(p_keep, "sk", "0" * 16, (320, 240), p_keep.stat().st_size, "PNG")
+    r_cand = _rec(p_cand, "sc", "0" * 16, (320, 240), p_cand.stat().st_size, "JPEG")
+    match_info = {
+        canonical_path_key(str(p_keep)): {"similarity": 100.0, "is_direct": True, "is_indirect": False},
+        canonical_path_key(str(p_cand)): {"similarity": 92.0, "is_direct": True, "is_indirect": False},
+    }
+    toggled = []
+    dlg = CompareDialog(r_keep, [r_cand], match_info, set(), "Group #1", theme=get_theme("dark"))
+    dlg.selection_toggled.connect(lambda ch, fp: toggled.append((ch, fp)))
+
+    deadline = time.time() + 3
+    while (dlg._keep_qimg is None or dlg._cand_qimg is None) and time.time() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.02)
+    assert dlg._keep_qimg is not None and dlg._cand_qimg is not None
+
+    # Default is Side-by-Side
+    assert dlg._stack.currentIndex() == 0
+
+    # Switch to Overlay Blend mode
+    dlg.btn_mode_overlay.click()
+    assert dlg._stack.currentIndex() == 1
+    assert dlg._overlay_pixmap is not None and not dlg._overlay_pixmap.isNull()
+    assert "Pixel-aligned" in dlg._lbl_ov_status.text()
+
+    # Blink flips 50% -> 0% -> 100%
+    dlg.btn_blink.click()
+    assert dlg.slider_opacity.value() == 0
+    dlg.btn_blink.click()
+    assert dlg.slider_opacity.value() == 100
+
+    # Switch to Pixel Diff mode
+    dlg.btn_ov_diff.click()
+    assert dlg._overlay_mode == "diff"
+    assert "pixels differ" in dlg._lbl_ov_status.text()
+    assert not dlg.slider_diff_gain.isHidden()
+
+    # Checkbox syncs both ways between Overlay and Side-by-Side
+    dlg.chk_select_cand_overlay.setChecked(True)
+    assert dlg.chk_select_cand.isChecked() is True
+    assert toggled[-1] == (True, str(p_cand))
+
+    dlg.btn_mode_side.click()
+    dlg.chk_select_cand.setChecked(False)
+    assert dlg.chk_select_cand_overlay.isChecked() is False
+    assert toggled[-1] == (False, str(p_cand))
+
+    dlg.close()
+
+
 def test_home_view_keeps_folders_and_slider_sync(tmp_path: Path, monkeypatch):
     tmp_cfg = tmp_path / "config.json"
     isolated = settings_mod.Settings(str(tmp_cfg))
